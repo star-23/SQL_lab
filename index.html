@@ -452,7 +452,8 @@
         .boot-welcome-line{font-size:1.05rem;font-weight:700;color:var(--text);margin-bottom:.7rem;position:relative;padding-bottom:.85rem;}
         .boot-welcome-line::after{content:'';position:absolute;left:50%;bottom:0;transform:translateX(-50%);width:min(230px,64vw);height:3px;background:repeating-linear-gradient(90deg,var(--accent) 0 7px,transparent 7px 11px);opacity:.8;}   /* 像素階梯底線 */
         .boot-welcome-line .wl-name{font-family:var(--pixel);font-size:.72rem;color:var(--accent);word-break:break-all;vertical-align:.08em;}
-        .wl-cursor{display:inline-block;width:9px;height:14px;margin-left:7px;background:var(--accent);vertical-align:-2px;animation:wlBlink 1.1s steps(1,end) infinite;}   /* 終端機閃爍游標 */
+        .wl-cursor{display:inline-block;width:9px;height:14px;margin-left:7px;background:var(--accent);vertical-align:-2px;opacity:.95;}   /* 打字中：實心游標 */
+        .wl-cursor.blink{animation:wlBlink 1.1s steps(1,end) infinite;}   /* 打字完成：轉為閃爍 */
         @keyframes wlBlink{0%,58%{opacity:.95}59%,100%{opacity:0}}
         .boot-welcome-brand{font-family:var(--pixel);font-size:.5rem;color:var(--text-muted);letter-spacing:1px;line-height:1.8;position:relative;}
         /* 🌟 開機完成：主頁部件交錯進場（平滑、一次性） */
@@ -1719,6 +1720,7 @@
         let landedMaxX=0, revealed=false, solidFadeAt=0, raf=null, lastT=0, exited=false;
         let drift=[];   // 環境飄浮粒子（卡頓時減速續飄；登入／歡迎頁常駐緩慢飄動）
         let hoverT=0;   // 上次派發卡頓 hover 粒子的時間（控制減速節奏）
+        let typeT=null; // 打字機動畫計時器
         document.body.classList.add('boot-lock');
 
         function layout(){
@@ -1734,7 +1736,10 @@
             glowGrad.addColorStop(0,PAL.glow); glowGrad.addColorStop(1,'rgba(0,0,0,0)');
             // 加載頁：儀表位於 logo 文字下方；登入頁：內容自 logo 下方起作獨立新頁
             if(loadPage) loadPage.style.top=(LY+(VH<520?96:112))+'px';
-            if(gate) gate.style.paddingTop=(LY+(VH<520?104:140))+'px';
+            if(gate){
+                if(VW>=768){ gate.style.paddingTop='0'; gate.style.justifyContent='center'; }          // 電腦端：登入卡 X/Y 軸全置中
+                else { gate.style.paddingTop=(LY+(VH<520?104:140))+'px'; gate.style.justifyContent='flex-start'; }   // 手機端：維持現狀
+            }
         }
         function rr(c,x,y,w,h,r){c.beginPath();c.moveTo(x+r,y);c.arcTo(x+w,y,x+w,y+h,r);c.arcTo(x+w,y+h,x,y+h,r);c.arcTo(x,y+h,x,y,r);c.arcTo(x,y,x+w,y,r);c.closePath();}
 
@@ -1953,17 +1958,33 @@
             if(login){ login.classList.remove('show'); setTimeout(()=>{ if(login) login.classList.add('hidden-slot'); },500); }
             const short=(String(n||'').split('@')[0]||'同學');
             if(wlKicker) wlKicker.textContent='WELCOME BACK';
-            if(wlLine) wlLine.innerHTML='歡迎登入，<span class="wl-name"></span><span class="wl-cursor" aria-hidden="true"></span>', wlLine.querySelector('.wl-name').textContent=short;
+            if(wlLine){
+                wlLine.innerHTML='歡迎登入，<span class="wl-name"></span><span class="wl-cursor" aria-hidden="true"></span>';
+                const nameEl=wlLine.querySelector('.wl-name');
+                if(REDUCED){ nameEl.textContent=short; const c=wlLine.querySelector('.wl-cursor'); if(c) c.classList.add('blink'); }   // 減少動態：直接顯示
+                else typeName(nameEl,short);                            // 打字機：逐字打印用戶名稱（鍵盤輸入感）
+            }
             if(wlBrand) wlBrand.textContent='SQL QUEST · 數據庫操練平台';
             if(welcome) welcome.classList.add('show');
-            setTimeout(exit,1600);
+            setTimeout(exit, REDUCED?1600:2100+short.length*115);       // 留足打字時間＋完成後停留
+        }
+        // 打字機動畫：適中偏慢的節奏（115ms/字）逐字打印；打字中游標實心，打完轉為閃爍
+        function typeName(el,str){
+            if(!el) return;
+            let i=0; el.textContent='';
+            const step=()=>{
+                i++; el.textContent=str.slice(0,i);
+                if(i<str.length) typeT=setTimeout(step,115);
+                else { const c=document.querySelector('.wl-cursor'); if(c) c.classList.add('blink'); }
+            };
+            typeT=setTimeout(step,420);   // 待歡迎層淡入後起打
         }
         function notifySkip(){ // 訪客：跳過登入一樣進入歡迎 → 主頁
             if(stage!=='login') return;
             stage='welcome';
             if(login){ login.classList.remove('show'); setTimeout(()=>{ if(login) login.classList.add('hidden-slot'); },500); }
             if(wlKicker) wlKicker.textContent='WELCOME';
-            if(wlLine) wlLine.innerHTML='歡迎來到 SQL Quest<span class="wl-cursor" aria-hidden="true"></span>';
+            if(wlLine) wlLine.innerHTML='歡迎來到 SQL Quest<span class="wl-cursor blink" aria-hidden="true"></span>';
             if(wlBrand) wlBrand.textContent='訪客模式 · 稍後可點右上角頭像登入';
             if(welcome) welcome.classList.add('show');
             setTimeout(exit,1500);
@@ -2782,210 +2803,89 @@
         loadDictFromDB();
     })();
 </script>
-<!-- ═══ SQL Quest v0.7.3 ｜ 本版新增：模組A 晝夜輪盤切換動畫 DayNightDial v1 ═══
-     （v0.7.2 已含：五項對比度修復＋排行榜滑桿隱藏。主題切換＝body class theme-day/dusk/night，
-       模組A 以 MutationObserver 監聽，不必改原本的切換主題函式） -->
-<!-- ═══════ 模組A：晝夜輪盤切換動畫 DayNightDial v1 ═══════ -->
-<style id="dnDialCSS">
-#dnDial{position:fixed;inset:0;z-index:999999;display:none;overflow:hidden;
-  contain:strict;pointer-events:none;will-change:opacity}
-#dnDial.on{display:block;pointer-events:auto;cursor:pointer;animation:dnIn .28s ease}
-@keyframes dnIn{from{opacity:0}to{opacity:1}}
-.dn-sky,.dn-sky2{position:absolute;inset:0}
-.dn-sky2{opacity:0}
-#dnDial.go .dn-sky{opacity:0;transition:opacity .9s ease}
-#dnDial.go .dn-sky2{opacity:1;transition:opacity .9s ease}
-.dn-stars{position:absolute;inset:0 0 45% 0;opacity:0;transition:opacity .8s ease}
-#dnDial.go .dn-stars{opacity:var(--dn-stars,0)}
-.dn-star{position:absolute;width:2px;height:2px;border-radius:50%;background:#fff;
-  animation:dnTw 1.8s ease-in-out infinite alternate}
-@keyframes dnTw{from{opacity:.2}to{opacity:1}}
-.dn-arc{position:absolute;left:50%;bottom:0;width:100vw;height:auto;max-height:100vh;
-  transform:translateX(-50%);overflow:visible;opacity:.6}
-.dn-track{fill:none;stroke:rgba(255,255,255,.4);stroke-width:2.5;
-  stroke-dasharray:1 10;stroke-linecap:round}
-.dn-hz{stroke:rgba(255,255,255,.55);stroke-width:3;stroke-linecap:round}
-.dn-label{position:absolute;left:50%;bottom:9vh;transform:translateX(-50%);
-  font:700 clamp(22px,4vw,34px)/1.4 "Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;
-  color:#fff;letter-spacing:.4em;text-indent:.4em;opacity:0;
-  text-shadow:0 2px 14px rgba(0,0,0,.35);transition:opacity .5s ease .5s}
-#dnDial.go .dn-label{opacity:.95}
-#dnDial.out{opacity:0;transition:opacity .42s ease}
-@media (prefers-reduced-motion:reduce){#dnDial{display:none!important}}
+<!-- ═══ SQL Quest v0.7.3 ｜ 模組A 主題切換全屏漸變動畫 ThemeRoulette v4 ═══
+     （v4 變更：取消扇形／輪盤幾何。切換主題時於主介面後方（z-index:1，玻璃面板之下、
+       頁面背景之上）播放「整個畫面」的漸變（漸入式交叉淡變）：
+       ① 全屏漸變層以舊主題色淡入（0.28s，畫面無跳變）→ ② 交叉漸變至新主題色（0.95s）
+       → ③ 淡出還原頁面（0.5s，頁面本身已是新主題，銜接無縫）。
+       每主題漸變取自該主題的頁面底色＋強調色板。仍以 MutationObserver 監聽
+       body class（theme-day/dusk/night），不必改原本的切換主題函式） -->
+<style id="themeRouletteCSS">
+#themeRoulette{position:fixed;inset:0;z-index:1;pointer-events:none;overflow:hidden;
+  contain:strict;opacity:0;transition:opacity .28s ease}
+#themeRoulette.show{opacity:.97}
+#themeRoulette.hide{opacity:0;transition:opacity .5s ease}
+.tr-a,.tr-b{position:absolute;inset:0}
+.tr-b{opacity:0}
+.tr-b.fade{transition:opacity .95s ease}
+@media (prefers-reduced-motion:reduce){#themeRoulette{display:none!important}}
 </style>
 <script>
 (function(){
 'use strict';
-if(window.DayNightDial)return;
+if(window.ThemeRoulette)return;
 
-/* ── 三個場景：角度 0°=東方地平線(左) 90°=天頂 180°=西方地平線(右) ──
-   若想改為「東=右」(地圖方位)：把下面 pt() 內的 x 改成 500+480*Math.cos(r) 即可 */
-var SCENES={
-  morning:{label:'早上',sky:['#1d2b5e','#5d7fc0','#f0a868','#ff8f5e'],stars:0,rest:42,rise:10},
-  dusk:  {label:'黃昏',sky:['#2a1747','#83386b','#e2605a','#ffb45e'],stars:.5,rest:138,from:42},
-  night: {label:'晚上',sky:['#04061a','#0a0f2e','#182a5c'],stars:1,rest:90,set:176}
+/* ── 三主題全屏漸變（頁面底色為主、主題強調色作頂部光暈融入） ── */
+var SKY={
+  day:  'radial-gradient(130% 100% at 50% 0%,#FFF3E2 0%,#FDEEDC 32%,#F0F2F5 64%,#E4E8EF 100%)',
+  dusk: 'radial-gradient(130% 100% at 50% 0%,#F8C48E 0%,#B08BA6 36%,#806F93 68%,#5C5171 100%)',
+  night:'radial-gradient(130% 100% at 50% 0%,#2D4B70 0%,#24384F 40%,#1E293B 74%,#151F2C 100%)'
 };
-/* 主題名稱 → 場景 對照（黑暗模式併入晚上；本專案主題 class 為 theme-day/dusk/night，
-   分詞後以 day／dusk／night 命中） */
-var MAP={morning:'morning',dawn:'morning',day:'morning',sunrise:'morning',
-         dusk:'dusk',twilight:'dusk',evening:'dusk',sunset:'dusk',
-         night:'night',dark:'night',black:'night',midnight:'night'};
-var CN=[['黃昏','dusk'],['早上','morning'],['早晨','morning'],['清晨','morning'],
-        ['傍晚','dusk'],['白天','morning'],['晚上','night'],['夜晚','night'],
-        ['黑夜','night'],['黑暗','night']];
-
-var CFG={enabled:true,duration:950};           /* duration = 天體滑行毫秒數 */
 var RM=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-var dial,skyA,skyB,starsBox,bodyG,sunC,moonG,track,labelEl;
-var last=null,busy=false,skip=false,rafId=0,hideT=0,curShown='';
-
-function pt(d){var r=d*Math.PI/180;return{x:500-480*Math.cos(r),y:500-480*Math.sin(r)};}
-function grad(a){return 'linear-gradient(180deg,'+a.join(',')+')';}
+var el,a,b,last=null,curShown='',hideT=0,hideT2=0;
 
 function build(){
-  if(dial)return;
-  dial=document.createElement('div');dial.id='dnDial';dial.setAttribute('aria-hidden','true');
-  skyA=document.createElement('div');skyA.className='dn-sky';
-  skyB=document.createElement('div');skyB.className='dn-sky2';
-  starsBox=document.createElement('div');starsBox.className='dn-stars';
-  for(var i=0;i<70;i++){var s=document.createElement('i');s.className='dn-star';
-    s.style.left=(Math.random()*100)+'%';s.style.top=(Math.random()*100)+'%';
-    s.style.animationDelay=(Math.random()*1.8).toFixed(2)+'s';
-    s.style.transform='scale('+(0.6+Math.random()*1.2).toFixed(2)+')';
-    starsBox.appendChild(s);}
-  var NS='http://www.w3.org/2000/svg';
-  var svg=document.createElementNS(NS,'svg');
-  svg.setAttribute('class','dn-arc');svg.setAttribute('viewBox','0 -60 1000 570');
-  svg.setAttribute('preserveAspectRatio','xMidYMax meet');
-  var defs=document.createElementNS(NS,'defs');
-  function rg(id,stops){var g=document.createElementNS(NS,'radialGradient');g.setAttribute('id',id);
-    stops.forEach(function(st){var sp=document.createElementNS(NS,'stop');
-      sp.setAttribute('offset',st[0]);sp.setAttribute('stop-color',st[1]);g.appendChild(sp);});
-    defs.appendChild(g);}
-  rg('dnSun',[[0,'#fffbe8'],[.45,'#ffd95e'],[.8,'#ff9d2e'],[1,'rgba(255,157,46,0)']]);
-  rg('dnMoon',[[0,'#ffffff'],[.6,'#e6ebf6'],[1,'#c2cbdf']]);
-  var mk=document.createElementNS(NS,'mask');mk.setAttribute('id','dnCres');
-  var w=document.createElementNS(NS,'circle');
-  w.setAttribute('r','36');w.setAttribute('fill','#fff');
-  var cut=document.createElementNS(NS,'circle');
-  cut.setAttribute('r','34');cut.setAttribute('cx','14');cut.setAttribute('cy','-12');cut.setAttribute('fill','#000');
-  mk.appendChild(w);mk.appendChild(cut);defs.appendChild(mk);svg.appendChild(defs);
-  track=document.createElementNS(NS,'path');
-  track.setAttribute('class','dn-track');
-  track.setAttribute('d','M20,500 A480,480 0 0 1 980,500');
-  var hz=document.createElementNS(NS,'line');
-  hz.setAttribute('class','dn-hz');
-  hz.setAttribute('x1','0');hz.setAttribute('y1','500');
-  hz.setAttribute('x2','1000');hz.setAttribute('y2','500');
-  bodyG=document.createElementNS(NS,'g');
-  sunC=document.createElementNS(NS,'circle');
-  sunC.setAttribute('r','40');sunC.setAttribute('fill','url(#dnSun)');
-  bodyG.appendChild(sunC);svg.appendChild(track);svg.appendChild(hz);svg.appendChild(bodyG);
-  moonG=document.createElementNS(NS,'g');
-  var moonC=document.createElementNS(NS,'circle');
-  moonC.setAttribute('r','36');moonC.setAttribute('fill','url(#dnMoon)');
-  moonC.setAttribute('mask','url(#dnCres)');
-  moonG.appendChild(moonC);moonG.style.opacity='0';svg.appendChild(moonG);
-  labelEl=document.createElement('div');labelEl.className='dn-label';
-  dial.appendChild(skyA);dial.appendChild(skyB);dial.appendChild(starsBox);
-  dial.appendChild(svg);dial.appendChild(labelEl);
-  document.body.appendChild(dial);
-  dial.addEventListener('click',function(){skip=true;});   /* 點一下跳過 */
+  if(el)return;
+  el=document.createElement('div');el.id='themeRoulette';el.setAttribute('aria-hidden','true');
+  a=document.createElement('div');a.className='tr-a';
+  b=document.createElement('div');b.className='tr-b';
+  el.appendChild(a);el.appendChild(b);document.body.appendChild(el);
 }
-
-function play(fromKey,toKey,force){
-  if(!force&&(RM||!CFG.enabled))return;
-  var to=SCENES[toKey];if(!to)return;
+function play(fromKey,toKey){
+  if(RM||!SKY[toKey])return;
   build();
-  clearTimeout(hideT);
-  if(busy){try{cancelAnimationFrame(rafId);}catch(e){}busy=false;}  /* 連續切換：直接改飛新目標 */
-  skip=false;busy=true;
-  var from=SCENES[fromKey]||null,a1=to.rest,a0;
-  if(toKey==='morning')     a0=to.rise;                             /* 太陽從東方升起 */
-  else if(toKey==='dusk')   a0=(from?from.rest:to.from);            /* 劃過天頂落向西方 */
-  else                      a0=(from?from.rest:120);                /* 落日後月亮升起 */
-  dial.classList.remove('go','out');
-  dial.classList.add('on');
-  void dial.offsetWidth;
-  skyA.style.background=curShown||grad(to.sky);
-  skyB.style.background=grad(to.sky);
-  curShown=grad(to.sky);
-  dial.style.setProperty('--dn-stars',to.stars);
-  labelEl.textContent=to.label;
-  void dial.offsetWidth;
-  dial.classList.add('go');
-  var mp=pt(90);
-  moonG.setAttribute('transform','translate('+mp.x+','+mp.y+')');
-  sunC.style.opacity='1';moonG.style.opacity='0';
-  var T=CFG.duration,t0=null;
-  function frame(ts){
-    if(t0===null)t0=ts;
-    var t=skip?1:Math.min(1,(ts-t0)/T);
-    var e=t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;      /* easeInOutCubic */
-    var a=a0+(a1-a0)*e,p=pt(a);
-    bodyG.setAttribute('transform','translate('+p.x+','+p.y+')');
-    if(toKey==='night'){                            /* 落日淡出、弦月浮現 */
-      sunC.style.opacity=String(Math.max(0,Math.min(1,(0.85-t)/0.25)));
-      moonG.style.opacity=String(Math.max(0,Math.min(1,(t-0.55)/0.3)));
-    }
-    if(t<1){rafId=requestAnimationFrame(frame);}else{finish();}
-  }
-  rafId=requestAnimationFrame(frame);
-}
-function finish(){
-  busy=false;
-  skyA.style.background=curShown;
-  dial.classList.remove('go');
-  dial.classList.add('out');
-  hideT=setTimeout(function(){dial.classList.remove('on','out');},430);
-}
-
-/* ── 偵測主題：data-theme / data-mode / class，中文與英文慣用名都支援 ── */
-function scan(s){
-  if(!s)return null;
-  for(var i=0;i<CN.length;i++){if(s.indexOf(CN[i][0])>-1)return CN[i][1];}
-  var t=s.split(/[^a-z]+/);
-  for(var i=0;i<t.length;i++){var m=MAP[t[i]];if(m)return m;}
-  return null;
+  clearTimeout(hideT);clearTimeout(hideT2);
+  a.style.background=curShown||((fromKey&&SKY[fromKey])?SKY[fromKey]:SKY.day);   /* 舊主題色 */
+  b.style.background=SKY[toKey];                                                 /* 新主題色 */
+  curShown=SKY[toKey];
+  el.classList.remove('show','hide');
+  b.classList.remove('fade');b.style.opacity='0';
+  void el.offsetWidth;
+  el.classList.add('show');                             /* ① 漸入：0.28s 淡入（此時仍為舊色） */
+  void el.offsetWidth;
+  b.classList.add('fade');b.style.opacity='1';          /* ② 交叉漸變：0.95s 舊色→新色 */
+  hideT=setTimeout(function(){
+    el.classList.remove('show');el.classList.add('hide');   /* ③ 淡出：0.5s 還原頁面 */
+    hideT2=setTimeout(function(){
+      el.classList.remove('hide');
+      a.style.background=curShown;
+      b.classList.remove('fade');b.style.opacity='0';
+    },540);
+  },1300);
 }
 function detect(){
-  var de=document.documentElement,b=document.body,r=null;
-  if(de)r=scan(((de.getAttribute('data-theme')||'')+' '+(de.getAttribute('data-mode')||'')+' '+de.className).toLowerCase());
-  if(!r&&b)r=scan(((b.getAttribute('data-theme')||'')+' '+(b.getAttribute('data-mode')||'')+' '+b.className).toLowerCase());
-  return r;
+  var bd=document.body;if(!bd)return null;
+  var s=bd.className;
+  if(s.indexOf('theme-day')>-1)return 'day';
+  if(s.indexOf('theme-dusk')>-1)return 'dusk';
+  if(s.indexOf('theme-night')>-1)return 'night';
+  return null;
 }
 var mo=new MutationObserver(function(){
-  if(!CFG.enabled)return;
   var s=detect();if(!s)return;
-  if(last===null){                      /* 開機首次只記錄，不播動畫（避免和載入動畫疊加） */
-    last=s;build();
-    curShown=grad(SCENES[s].sky);skyA.style.background=curShown;
-    dial.style.setProperty('--dn-stars',SCENES[s].stars);
-    return;
-  }
+  if(last===null){last=s;build();curShown=SKY[s];a.style.background=curShown;return;}   /* 開機首次只記錄 */
   if(s===last)return;
   var prev=last;last=s;play(prev,s);
 });
 function start(){
-  last=detect();build();
-  if(last){curShown=grad(SCENES[last].sky);skyA.style.background=curShown;
-    dial.style.setProperty('--dn-stars',SCENES[last].stars);}
-  var opt={attributes:true,attributeFilter:['class','data-theme','data-mode']};
-  mo.observe(document.documentElement,opt);
-  if(document.body)mo.observe(document.body,opt);
+  last=detect();
+  if(last){build();curShown=SKY[last];a.style.background=curShown;}
+  mo.observe(document.body,{attributes:true,attributeFilter:['class']});
 }
 if(document.body)start();else document.addEventListener('DOMContentLoaded',start);
 
-/* 手動 API（一般不需要）：DayNightDial.play('dusk','night')、
-   DayNightDial.config({duration:1200,enabled:true}) */
-window.DayNightDial={
-  play:function(from,to){var p=last;last=to;play(from||p,to,true);},
-  config:function(o){if(!o)return;
-    if(o.duration!=null)CFG.duration=o.duration;
-    if(o.enabled!=null)CFG.enabled=o.enabled;
-    if(o.scenes)for(var k in o.scenes)SCENES[k]=o.scenes[k];},
-  detect:detect,scenes:SCENES
-};
+/* 手動 API（一般不需要）：ThemeRoulette.play('day','night') */
+window.ThemeRoulette={play:function(x,y){if(SKY[y]){last=y;play(x,y);}}};
 })();
 </script>
 
