@@ -3249,6 +3249,7 @@ async function open(){
     const res=await fetch(API+'?action=getMyDetail&username='+encodeURIComponent(window.__studentName));
     raw=await res.json();
     if(raw&&raw.error)renderError(raw.error);
+    else if(!raw||!Array.isArray(raw.questions))renderError('後端尚未更新：個人分析端點（getMyDetail）未生效。請以最新 Code.gs（v0.3.4 或以上）重新部署後端，再重新整理此頁。');
     else renderAll();
   }catch(e){renderError(e.message||'網絡錯誤');}
 }
