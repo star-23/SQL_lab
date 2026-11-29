@@ -498,35 +498,137 @@
             <p class="hint" style="margin-top:1rem;">按「詳情」查看該學生逐題完成狀況、嘗試次數與最近提交時間。</p>`;
     }
 
+    // ── 學生分析報告（v0.3.4：帳戶狀況＋頂部注意事項＋分類正確率＋逐題語法點＋AI 深入分析）──
+    //    語法點分類與學生端同一套（正則比對最近提交 SQL），方便師生講同一種語言
+    const STU_SYNTAX = [
+        {k:'join', n:'JOIN 連接', re:/\bjoin\b/i, fix:'檢查 ON 條件與 INNER／LEFT JOIN 分別'},
+        {k:'sub', n:'子查詢', re:/\(\s*select\b/i, fix:'由內層往外寫，先確定內層回傳什麼'},
+        {k:'agg', n:'聚合函數', re:/\b(count|sum|avg|max|min)\s*\(/i, fix:'COUNT／SUM／AVG／MAX／MIN 選對統計對象'},
+        {k:'group', n:'GROUP BY 分組', re:/\b(group\s+by|having)\b/i, fix:'非聚合欄位都要入 GROUP BY；過濾分組用 HAVING'},
+        {k:'where', n:'WHERE 條件', re:/\bwhere\b/i, fix:'檢查條件組合與 AND／OR 次序'},
+        {k:'order', n:'ORDER BY 排序', re:/\border\s+by\b/i, fix:'「最高／最前」多數要 DESC'},
+        {k:'like', n:'LIKE 模糊搜尋', re:/\blike\b/i, fix:'部分符合必須 LIKE ＋ %'},
+        {k:'distinct', n:'DISTINCT 去重', re:/\bdistinct\b/i, fix:'「列出所有不同的…」要用 DISTINCT'},
+        {k:'limit', n:'LIMIT 筆數', re:/\blimit\b/i, fix:'「首 N 筆」＝排序＋LIMIT N'},
+        {k:'dml', n:'INSERT／UPDATE／DELETE', re:/\b(insert\s+into|update\s|delete\s+from)\b/i, fix:'UPDATE／DELETE 必須有 WHERE'}
+    ];
+    function stuClassify(sql) { return STU_SYNTAX.filter(p => p.re.test(String(sql || ''))).map(p => p.k); }
+
     async function openStudentDetail(username) {
-        document.getElementById('modalTitle').textContent = '學生詳情';
+        document.getElementById('modalTitle').textContent = '學生分析報告';
         document.getElementById('modalBody').innerHTML = '<p style="text-align:center;">載入中...</p>';
         document.getElementById('editModal').style.display = 'flex';
         try {
-            const data = await apiGetAdmin('getStudentDetail&username=' + encodeURIComponent(username));
-            const rows = Array.isArray(data.questions) ? data.questions : [];
-            document.getElementById('modalTitle').textContent = '學生詳情：' + esc(username) + '（完成 ' + data.completed + '/' + data.totalQuestions + ' 題）';
+            const [ana, detail] = await Promise.all([
+                apiGetAdmin('getStudentAnalytics').catch(() => null),
+                apiGetAdmin('getStudentDetail&username=' + encodeURIComponent(username))
+            ]);
+            const mine = ana && Array.isArray(ana.students) ? ana.students.find(s => s.username === username) : null;
+            const rows = Array.isArray(detail.questions) ? detail.questions : [];
+            const pts = {};
+            STU_SYNTAX.forEach(p => pts[p.k] = { def: p, hit: 0, miss: 0, wrongQids: [] });
+            rows.forEach(r => {
+                if (r.status === 'unattempted') return;
+                stuClassify(r.lastSql).forEach(k => {
+                    if (r.status === 'correct') pts[k].hit++;
+                    else { pts[k].miss++; pts[k].wrongQids.push('Q' + r.id); }
+                });
+            });
+            const cat = {};
+            rows.forEach(r => {
+                if (r.status === 'unattempted') return;
+                const c = r.category || '未分類';
+                if (!cat[c]) cat[c] = { a: 0, c: 0 };
+                cat[c].a++; if (r.status === 'correct') cat[c].c++;
+            });
+            const catBars = Object.keys(cat).sort().map(c => {
+                const s = cat[c], pct = Math.round(s.c / s.a * 100);
+                const col = pct >= 80 ? '#10B981' : pct >= 50 ? '#F59E0B' : '#EF4444';
+                return '<div style="display:flex;align-items:center;gap:8px;padding:2px 0;">' +
+                    '<span style="font-size:0.72rem;width:110px;text-align:right;flex-shrink:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + esc(c) + '">' + esc(c) + '</span>' +
+                    '<div style="flex:1;height:9px;background:rgba(148,163,184,0.18);border-radius:50px;overflow:hidden;"><div style="width:' + pct + '%;height:100%;background:' + col + ';border-radius:50px;"></div></div>' +
+                    '<span style="font-size:0.68rem;color:var(--text-muted);width:36px;">' + pct + '%</span></div>';
+            }).join('') || '<p class="hint">無作答記錄</p>';
+            const weak = Object.values(pts).filter(p => p.miss > 0)
+                .map(p => ({ p, rate: p.hit / (p.hit + p.miss) })).filter(x => x.rate < 0.8)
+                .sort((a, b) => a.rate - b.rate || b.p.miss - a.p.miss);
+            const worst = rows.filter(r => r.status === 'wrong').sort((a, b) => (b.attempts || 0) - (a.attempts || 0))[0];
+            let attn = weak.slice(0, 4).map(x => '<div style="display:flex;gap:8px;font-size:0.76rem;line-height:1.6;padding:3px 0;">' +
+                '<b style="color:#EF4444;flex-shrink:0;">✗</b><div><b>' + esc(x.p.def.n) + '</b>（' + Math.round(x.rate * 100) + '% 掌握，錯 ' + x.p.miss + ' 次）' + esc(x.p.def.fix) +
+                (x.p.wrongQids.length ? '　涉及題目：' + esc(x.p.wrongQids.join('、')) : '') + '</div></div>').join('');
+            if (worst) attn += '<div style="display:flex;gap:8px;font-size:0.76rem;line-height:1.6;padding:3px 0;"><b style="color:#F59E0B;flex-shrink:0;">!</b><div>題目 <b>Q' + esc(worst.id) + ' ' + esc(worst.title) + '</b> 已試 ' + worst.attempts + ' 次仍未答對——建議個別跟進。</div></div>';
+            if (!attn) attn = '<div style="font-size:0.76rem;">✓ 暫無明顯弱點。</div>';
+            document.getElementById('modalTitle').textContent = '學生分析報告：' + esc(username) + '（完成 ' + detail.completed + '/' + detail.totalQuestions + ' 題）';
             document.getElementById('modalBody').innerHTML = `
+                <div style="margin-bottom:0.9rem;">
+                    ${mine ? `<span class="badge badge-ok">提交 ${mine.submissions}</span>
+                    <span class="badge badge-ok">正確 ${mine.correct}</span>
+                    <span class="badge badge-anim">完成 ${mine.completed} 題</span>
+                    <span class="badge badge-cat">正確率 ${mine.accuracy}%</span>
+                    <span class="badge">活躍 ${mine.activeDays} 天</span>
+                    <span class="badge" style="white-space:nowrap;">首次 ${esc(mine.firstActive || '—')}｜最近 ${esc(mine.lastActive || '—')}</span>` : '<span class="badge">無帳戶彙總</span>'}
+                </div>
+                <div style="border:1.5px dashed #F59E0B;background:rgba(245,158,11,0.08);border-radius:10px;padding:0.7rem 0.9rem;margin-bottom:1rem;">
+                    <div style="font-family:var(--pixel);font-size:0.6rem;color:#F59E0B;margin-bottom:0.4rem;">⚠ 需要注意的地方</div>${attn}
+                </div>
+                <div style="font-family:var(--pixel);font-size:0.58rem;margin:0.2rem 0 0.5rem;">各分類正確率</div>${catBars}
+                <div style="font-family:var(--pixel);font-size:0.58rem;margin:1.1rem 0 0.5rem;">逐題狀況（語法點由 SQL 自動分類）</div>
                 <div style="overflow-x:auto;">
                 <table class="records">
-                    <thead><tr><th>題號</th><th>標題</th><th>難度</th><th>狀態</th><th>嘗試</th><th>最近提交</th><th>最近提交 SQL</th></tr></thead>
+                    <thead><tr><th>題號</th><th>標題／分類</th><th>狀態</th><th>嘗試</th><th>最近提交</th><th>語法點</th><th>最近提交 SQL</th></tr></thead>
                     <tbody>
-                    ${rows.map(r => `
-                        <tr>
+                    ${rows.map(r => {
+                        const chips = stuClassify(r.lastSql).map(k => { const d = STU_SYNTAX.find(x => x.k === k); return d ? '<span class="badge" style="font-size:0.6rem;margin-right:3px;">' + d.n + '</span>' : ''; }).join('');
+                        return `<tr>
                             <td>Q${esc(r.id)}</td>
-                            <td>${esc(r.title)}</td>
-                            <td>${esc(r.difficulty)}</td>
+                            <td>${esc(r.title)}${r.category ? '<br><span class="badge" style="font-size:0.6rem;">' + esc(r.category) + '</span>' : ''}</td>
                             <td>${r.status === 'correct' ? '<span class="badge badge-ok">✓ 完成</span>' : r.status === 'wrong' ? '<span class="badge badge-bad">✗ 錯誤</span>' : '<span class="badge" style="background:rgba(148,163,184,0.15);color:var(--text-muted);">未作答</span>'}</td>
                             <td>${r.attempts}</td>
                             <td style="white-space:nowrap;">${esc(r.lastAttempt || '—')}</td>
+                            <td>${chips || '—'}</td>
                             <td><code>${esc(r.lastSql || '—')}</code></td>
-                        </tr>`).join('') || '<tr><td colspan="7">暫無題目</td></tr>'}
+                        </tr>`;}).join('') || '<tr><td colspan="7">暫無題目</td></tr>'}
                     </tbody>
                 </table></div>
+                <div style="display:flex;gap:8px;align-items:center;margin-top:1.1rem;flex-wrap:wrap;">
+                    <button class="btn btn-small" id="aiStuBtn"><i class="fas fa-robot"></i> AI 深入分析此學生</button>
+                    <span class="hint">生成逐錯點教學建議（10-30 秒；需先在 AI 題目助手設定 Key）</span>
+                </div>
+                <div id="aiStuReport" style="margin-top:0.8rem;font-size:0.76rem;line-height:1.75;white-space:pre-wrap;"></div>
                 <p class="hint" style="margin-top:0.8rem;">狀態說明：✓ 完成＝該題最近一次作答正確；✗ 錯誤＝已嘗試但尚未答對。</p>`;
+            document.getElementById('aiStuBtn').addEventListener('click', () => runStudentAI(username, rows, pts));
         } catch (err) {
             document.getElementById('modalBody').innerHTML = '<p style="color:#EF4444;">載入失敗：' + esc(err.message) + '</p>';
         }
+    }
+
+    // v0.3.4 教師版 AI 深入分析：比學生版更詳細（弱點分佈＋教學建議＋錯題跟進＋學習習慣）
+    async function runStudentAI(username, rows, pts) {
+        const btn = document.getElementById('aiStuBtn');
+        const out = document.getElementById('aiStuReport');
+        if (!btn || !out) return;
+        btn.disabled = true;
+        out.innerHTML = '<p style="text-align:center;color:var(--text-muted);">AI 分析中…約 10-30 秒</p>';
+        const weak = Object.values(pts).filter(p => p.miss > 0).map(p => ({ point: p.def.n, hit: p.hit, miss: p.miss }));
+        const wrong = rows.filter(r => r.status === 'wrong').map(r => ({ id: r.id, title: r.title, category: r.category, attempts: r.attempts, sql: r.lastSql }));
+        const prompt = '你是中學電腦科 SQL 教學助手，報告對象是老師。請用繁體中文（專業但易讀），為以下學生寫詳細分析報告：\n' +
+            '1）整體表現總結（正確率、弱點分佈）；\n2）逐個弱點語法點：推斷錯誤模式、教學建議（怎樣講解、出什麼練習）；\n' +
+            '3）逐個錯題：可能錯在哪、建議跟進方式；\n4）學習習慣觀察（嘗試次數與堅持度）；\n5）總結：最需要優先跟進的 3 件事。\n' +
+            '弱點統計：' + JSON.stringify(weak) + '\n錯題：' + JSON.stringify(wrong);
+        try {
+            // 與 aiPost 相同的呼叫方式（此作用域取不到 aiPost，直接以 fetch 呼叫 aiChat）
+            const resp = await fetch(API_BASE_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({ action: 'aiChat', messages: [{ role: 'user', content: prompt }], id_token: window.currentToken || '' })
+            });
+            const r = await resp.json();
+            if (r && r.success) out.textContent = r.reply;
+            else throw new Error((r && (r.error || r.message)) || 'AI 回應失敗');
+        } catch (e) {
+            out.innerHTML = '<p style="color:#EF4444;">AI 分析失敗：' + esc(e.message) + '</p>';
+        }
+        btn.disabled = false;
     }
 
     function addMarkingRow() {
